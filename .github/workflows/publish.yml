@@ -97,6 +97,10 @@ on:
         description: Time limit of the build job in minutes, at most 360 on GitHub-hosted runners. Raise it for a long prebuild.
         type: number
         default: 90
+    secrets:
+      prebuild-secrets:
+        description: "NAME=value lines exported to the prebuild script only, e.g. an API key the app embeds. The package then depends on values that are not in the commit."
+        required: false
     outputs:
       package-name:
         description: Bundle name of the published app.
@@ -313,14 +317,42 @@ jobs:
         # Before signing, so the signing config hvigor uses is oniro-app's.
         if: inputs.prebuild != ''
         working-directory: ${{ inputs.project-dir }}
+        # prebuild-secrets reach this step only: hvigor, signing and the
+        # publish job never see them. GitHub masks the secret as a whole;
+        # each value is masked too, since a multi-line secret's lines are
+        # not masked one by one.
         env:
           OHOS_SDK_API: ${{ steps.project.outputs.api }}
+          PREBUILD_SECRETS: ${{ secrets.prebuild-secrets }}
         run: |
           if [ ! -f "$PREBUILD" ]; then
             echo "::error::prebuild script '$PREBUILD' not found in '$PROJECT_DIR'"
             exit 1
           fi
           export OHOS_NDK_HOME="$OHOS_BASE_SDK_HOME/$OHOS_SDK_API/native"
+          names=()
+          while IFS= read -r line || [ -n "$line" ]; do
+            line=${line%$'\r'}
+            case "$line" in '' | '#'*) continue ;; esac
+            if [[ ! "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then
+              echo "::error::prebuild-secrets: every line must be NAME=value"
+              exit 1
+            fi
+            name=${BASH_REMATCH[1]}
+            value=${BASH_REMATCH[2]}
+            case "$name" in
+              PATH | HOME | LD_* | BASH_* | GITHUB_* | RUNNER_* | ACTIONS_* | ONIRO_* | OHOS_* )
+                echo "::error::prebuild-secrets may not set $name"
+                exit 1 ;;
+            esac
+            if [ -n "$value" ]; then echo "::add-mask::$value"; fi
+            export "$name=$value"
+            names+=("$name")
+          done <<< "$PREBUILD_SECRETS"
+          unset PREBUILD_SECRETS
+          if [ "${#names[@]}" -gt 0 ]; then
+            echo "prebuild-secrets: ${names[*]}"
+          fi
           bash "$PREBUILD"
           df -h "$HOME"
 
