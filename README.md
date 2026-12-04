@@ -95,6 +95,10 @@ separate build workflow.
 The listing description of a new app is the repository's GitHub description.
 Afterwards, edit the listing on the store.
 
+| Secret | |
+|---|---|
+| `prebuild-secrets` | `NAME=value` lines exported to the `prebuild` script only. See [Secrets for the prebuild](#secrets-for-the-prebuild). |
+
 ### Developer credit
 
 The listing credits the account that owns the repository, user or
@@ -265,6 +269,41 @@ jobs:
 The script is the commit's own code, like the hvigor build. It runs in the
 build job with `contents: read` only, and what it downloads is part of what
 the commit builds: pin sources by hash.
+
+### Secrets for the prebuild
+
+Some apps embed a value that should not sit in a public repository, such as
+an API key or a client id that a service issues per app. Keep it in a
+repository secret holding `NAME=value` lines, and pass it as
+`prebuild-secrets`:
+
+```yaml
+jobs:
+  publish:
+    uses: eclipse-oniro4openharmony/oniro-app-store-actions/.github/workflows/publish.yml@v1
+    with:
+      prebuild: scripts/prebuild.sh
+    secrets:
+      prebuild-secrets: ${{ secrets.ONIRO_PREBUILD_SECRETS }}
+```
+
+```sh
+printf 'MY_API_ID=12345\nMY_API_KEY=0123abcd\n' | gh secret set ONIRO_PREBUILD_SECRETS
+```
+
+Each line becomes an environment variable of the `prebuild` script, and of
+nothing else: hvigor, signing and the publish job do not get them. Each value
+is masked in the log. Names that would change the toolchain (`PATH`, `HOME`,
+`LD_*`, `OHOS_*`, `ONIRO_*`, GitHub's own) are refused.
+
+This hides the value from the repository, not from the package: anyone who
+installs the app can extract what it embeds. A pull request from a fork gets
+no secrets, so the prebuild should build without them (for example, leaving
+the feature unconfigured) rather than fail.
+
+A package built this way depends on values that are not in the commit. It
+keeps the *Built from source* badge, which still names the commit and the
+run, but rebuilding the commit without the secret gives a different package.
 
 ## Monorepos
 
